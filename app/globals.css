@@ -1,0 +1,46 @@
+@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Hind+Siliguri:wght@400;500;600;700&display=swap");
+@import "tailwindcss";
+@import "@heroui/styles";
+
+:root {
+  --font-bn: "Hind Siliguri", sans-serif;
+  --font-en: "DM Sans", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background: #ffffff;
+  color: #0f172a;
+  font-family: var(--font-en), var(--font-bn), sans-serif;
+}
+
+html[lang="bn"] body {
+  font-family: var(--font-bn), var(--font-en), sans-serif;
+}
+
+/* Crisp readable digits everywhere, including Bangla UI */
+.num {
+  font-family: var(--font-en), sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
