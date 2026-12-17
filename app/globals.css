@@ -5,6 +5,13 @@
 :root {
   --font-bn: "Hind Siliguri", sans-serif;
   --font-en: "DM Sans", sans-serif;
+  --brand: #23257a;
+  --brand-hover: #191b5c;
+  --brand-dark: #111342;
+  --brand-soft: #eef0fb;
+  --brand-crimson: #d01f4b;
+  --accent: #23257a;
+  --accent-foreground: #ffffff;
 }
 
 * {
@@ -26,7 +33,6 @@ html[lang="bn"] body {
   font-family: var(--font-bn), var(--font-en), sans-serif;
 }
 
-/* Crisp readable digits everywhere, including Bangla UI */
 .num {
   font-family: var(--font-en), sans-serif;
   font-variant-numeric: tabular-nums;

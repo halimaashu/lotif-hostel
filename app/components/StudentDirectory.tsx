@@ -7,21 +7,29 @@ import {
   ArrowRotateRight,
   ChevronLeft,
   ChevronRight,
+  Eye,
   Magnifier,
+  Pencil,
   Sliders,
+  TrashBin,
 } from "@gravity-ui/icons";
+import DeleteStudentDialog from "@/app/components/DeleteStudentDialog";
+import EditStudentModal from "@/app/components/EditStudentModal";
 import { copy } from "@/app/content/copy";
 import { useLanguage } from "@/app/context/LanguageContext";
 import {
-  DEPARTMENT_OPTIONS,
+  FLOOR_OPTIONS,
   LOCATION_OPTIONS,
   SEMESTER_OPTIONS,
   SESSION_OPTIONS,
-  getDepartmentLabel,
-  getFloorOptions,
+  TECHNOLOGY_OPTIONS,
+  formatFloorLabel,
+  getBlockOptionsForFloor,
   getInitials,
   getLocationLabel,
   getRollTypeLabel,
+  getShiftLabel,
+  getTechnologyLabel,
   localizeOptions,
 } from "@/app/lib/hostelConfig";
 import {
@@ -85,16 +93,19 @@ function readFiltersFromWindow(): FilterState {
 
 type StudentDirectoryProps = {
   refreshTrigger?: number;
+  onDataMutated?: () => void;
   syncUrl?: boolean;
   id?: string;
 };
 
 export default function StudentDirectory({
   refreshTrigger = 0,
+  onDataMutated,
   syncUrl = false,
   id = "students-directory",
 }: StudentDirectoryProps) {
   const { language } = useLanguage();
+  const isBn = language === "bn";
   const t = copy[language];
   const d = t.directory;
 
@@ -109,6 +120,10 @@ export default function StudentDirectory({
   const [error, setError] = useState<string | null>(null);
   const [health, setHealth] = useState<"checking" | "online" | "offline">("checking");
   const [manualReload, setManualReload] = useState(0);
+
+  const [editingStudent, setEditingStudent] = useState<Student | null>(null);
+  const [deletingStudent, setDeletingStudent] = useState<Student | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
 
   const debouncedSearch = useDebouncedValue(filters.search, 350);
   const debouncedRoom = useDebouncedValue(filters.room, 350);
@@ -145,6 +160,8 @@ export default function StudentDirectory({
       page: effectiveQuery.page > 1 ? effectiveQuery.page : undefined,
       limit: effectiveQuery.limit !== 10 ? effectiveQuery.limit : undefined,
     });
+    const addParam = new URLSearchParams(window.location.search).get("add");
+    if (addParam === "1") sp.set("add", "1");
     const qs = sp.toString();
     const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
     window.history.replaceState(null, "", nextUrl);
@@ -204,14 +221,18 @@ export default function StudentDirectory({
     };
   }, [effectiveQuery, refreshTrigger, manualReload, d.errorTitle]);
 
-  const floorOptions = useMemo(
-    () => localizeOptions(getFloorOptions(filters.locationType), language),
-    [filters.locationType, language],
-  );
-  const deptOptions = useMemo(() => localizeOptions(DEPARTMENT_OPTIONS, language), [language]);
+  const floorOptions = useMemo(() => localizeOptions(FLOOR_OPTIONS, language), [language]);
+  const techOptions = useMemo(() => localizeOptions(TECHNOLOGY_OPTIONS, language), [language]);
   const semOptions = useMemo(() => localizeOptions(SEMESTER_OPTIONS, language), [language]);
   const sessOptions = useMemo(() => localizeOptions(SESSION_OPTIONS, language), [language]);
-  const locOptions = useMemo(() => localizeOptions(LOCATION_OPTIONS, language), [language]);
+  const locOptions = useMemo(
+    () =>
+      localizeOptions(
+        filters.floor ? getBlockOptionsForFloor(filters.floor) : LOCATION_OPTIONS,
+        language,
+      ),
+    [filters.floor, language],
+  );
 
   const hasActiveFilters = Boolean(
     filters.search ||
@@ -230,8 +251,13 @@ export default function StudentDirectory({
         [key]: value,
         page: key === "page" ? (value as number) : 1,
       };
-      if (key === "locationType") {
-        next.floor = "";
+      if (key === "floor") {
+        const validIds = new Set(
+          (value ? getBlockOptionsForFloor(String(value)) : LOCATION_OPTIONS).map((o) => o.id),
+        );
+        if (prev.locationType && !validIds.has(prev.locationType)) {
+          next.locationType = "";
+        }
       }
       return next;
     });
@@ -243,20 +269,19 @@ export default function StudentDirectory({
 
   const healthBadge =
     health === "online"
-      ? { dot: "bg-emerald-500", text: d.healthOnline, cls: "border-emerald-200 bg-emerald-50 text-emerald-800" }
+      ? { dot: "bg-sky-500", text: d.healthOnline, cls: "border-[#23257A]/20 bg-[#EEF0FB] text-[#23257A]" }
       : health === "offline"
-        ? { dot: "bg-red-500", text: d.healthOffline, cls: "border-red-200 bg-red-50 text-red-700" }
-        : { dot: "bg-amber-400 animate-pulse", text: d.healthChecking, cls: "border-slate-200 bg-slate-50 text-slate-600" };
+        ? { dot: "bg-[#d01f4b]", text: d.healthOffline, cls: "border-rose-200 bg-rose-50 text-[#d01f4b]" }
+        : { dot: "bg-[#d01f4b] animate-pulse", text: d.healthChecking, cls: "border-slate-200 bg-slate-50 text-slate-600" };
 
   return (
     <section id={id} className="mx-auto w-full max-w-[1280px] scroll-mt-20 px-4 py-12 md:px-8">
-      {/* Header */}
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div className="max-w-2xl">
-          <span className="text-xs font-semibold tracking-[0.2em] text-emerald-700">{d.index}</span>
+          <span className="text-xs font-semibold tracking-[0.2em] text-[#23257A]">{d.index}</span>
           <h2 className="mt-2 text-3xl font-semibold leading-tight text-slate-900 sm:text-4xl">
             {d.titleBefore}
-            <span className="text-emerald-600">{d.titleEmphasis}</span>
+            <span className="text-[#23257A]">{d.titleEmphasis}</span>
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-slate-600 sm:text-base">{d.subtitle}</p>
         </div>
@@ -270,25 +295,39 @@ export default function StudentDirectory({
           </span>
 
           <span className="inline-flex items-center gap-1.5 rounded-full border border-black/10 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700">
-            {d.totalLabel}:{" "}
-            <strong className="num text-emerald-700">{totalStudents}</strong>
+            {d.totalLabel}: <strong className="num text-[#23257A]">{totalStudents}</strong>
           </span>
 
           <button
             type="button"
             onClick={() => setManualReload((n) => n + 1)}
             aria-label={d.retry}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-black/10 bg-white text-slate-600 transition hover:border-emerald-500 hover:text-emerald-700"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-black/10 bg-white text-slate-600 transition hover:border-[#23257A] hover:text-[#23257A]"
           >
             <ArrowRotateRight width={15} height={15} />
           </button>
         </div>
       </div>
 
-      {/* Search & Filters Bar */}
+      {actionSuccess && (
+        <div
+          role="status"
+          className="mt-5 flex items-center justify-between gap-3 rounded-2xl border border-[#23257A]/25 bg-[#EEF0FB] px-5 py-3 text-sm font-medium text-[#111342]"
+        >
+          <span>✓ {actionSuccess}</span>
+          <button
+            type="button"
+            onClick={() => setActionSuccess(null)}
+            className="text-xs font-semibold text-[#23257A] hover:underline"
+          >
+            {isBn ? "বন্ধ করুন" : "Dismiss"}
+          </button>
+        </div>
+      )}
+
+      {/* Search & Filters */}
       <div className="mt-6 rounded-3xl border border-black/10 bg-white p-4 shadow-sm sm:p-5">
         <div className="grid gap-3 md:grid-cols-[1fr_auto_auto]">
-          {/* Search Input */}
           <div className="relative">
             <Magnifier
               width={18}
@@ -301,11 +340,10 @@ export default function StudentDirectory({
               onChange={(e) => updateFilter("search", e.target.value)}
               placeholder={d.searchPlaceholder}
               aria-label={d.searchPlaceholder}
-              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-10 pr-4 text-sm text-slate-900 outline-none transition focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/20"
+              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-10 pr-4 text-sm text-slate-900 outline-none transition focus:border-[#23257A] focus:bg-white focus:ring-2 focus:ring-[#23257A]/20"
             />
           </div>
 
-          {/* Room filter */}
           <div>
             <input
               type="text"
@@ -313,11 +351,10 @@ export default function StudentDirectory({
               onChange={(e) => updateFilter("room", e.target.value)}
               placeholder={d.roomPlaceholder}
               aria-label={d.filters.room}
-              className="num h-11 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-sm text-slate-900 outline-none transition focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 md:w-40"
+              className="num h-11 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-sm text-slate-900 outline-none transition focus:border-[#23257A] focus:bg-white focus:ring-2 focus:ring-[#23257A]/20 md:w-40"
             />
           </div>
 
-          {/* Per-page selector */}
           <div className="flex items-center gap-2">
             <label htmlFor={`${id}-limit`} className="whitespace-nowrap text-xs font-medium text-slate-500">
               {d.filters.limit}
@@ -326,7 +363,7 @@ export default function StudentDirectory({
               id={`${id}-limit`}
               value={filters.limit}
               onChange={(e) => updateFilter("limit", Number(e.target.value))}
-              className="num h-11 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-sm font-medium text-slate-800 outline-none transition focus:border-emerald-500 focus:bg-white"
+              className="num h-11 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-sm font-medium text-slate-800 outline-none transition focus:border-[#23257A] focus:bg-white"
             >
               {[6, 10, 20].map((n) => (
                 <option key={n} value={n}>
@@ -337,13 +374,12 @@ export default function StudentDirectory({
           </div>
         </div>
 
-        {/* 5 Dropdown Filters */}
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <FilterSelect
-            label={d.filters.department}
+            label={d.filters.technology}
             allLabel={d.allOption}
             value={filters.department}
-            options={deptOptions}
+            options={techOptions}
             onChange={(val) => updateFilter("department", val)}
           />
           <FilterSelect
@@ -361,18 +397,18 @@ export default function StudentDirectory({
             onChange={(val) => updateFilter("session", val)}
           />
           <FilterSelect
-            label={d.filters.locationType}
-            allLabel={d.allOption}
-            value={filters.locationType}
-            options={locOptions}
-            onChange={(val) => updateFilter("locationType", val)}
-          />
-          <FilterSelect
             label={d.filters.floor}
             allLabel={d.allOption}
             value={filters.floor}
             options={floorOptions}
             onChange={(val) => updateFilter("floor", val)}
+          />
+          <FilterSelect
+            label={d.filters.locationType}
+            allLabel={d.allOption}
+            value={filters.locationType}
+            options={locOptions}
+            onChange={(val) => updateFilter("locationType", val)}
           />
         </div>
 
@@ -386,7 +422,7 @@ export default function StudentDirectory({
             <button
               type="button"
               onClick={clearAllFilters}
-              className="text-xs font-semibold text-emerald-700 transition hover:text-emerald-800 hover:underline"
+              className="text-xs font-semibold text-[#23257A] transition hover:text-[#191B5C] hover:underline"
             >
               {d.clearFilters}
             </button>
@@ -394,19 +430,20 @@ export default function StudentDirectory({
         )}
       </div>
 
-      {/* Room summary banner when filtering by room */}
       {!loading && !error && debouncedRoom.trim() && (
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-3.5 text-sm text-emerald-950">
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#23257A]/20 bg-[#EEF0FB] px-5 py-3.5 text-sm text-[#111342]">
           <p className="font-semibold">
             {d.roomResidentCountPrefix}{" "}
-            <span className="num text-emerald-700">{debouncedRoom.trim()}</span>
+            <span className="num text-[#23257A]">{debouncedRoom.trim()}</span>
             {d.roomResidentCountMiddle}{" "}
-            <span className="num font-bold text-emerald-700">{totalStudents}</span>{" "}
-            {d.roomResidentCountSuffix}
+            <span className="num font-bold text-[#23257A]">{totalStudents}</span>{" "}
+            {totalStudents === 1
+              ? d.roomResidentCountSingular
+              : d.roomResidentCountPlural}
           </p>
           <Link
             href={`/room/${encodeURIComponent(debouncedRoom.trim())}`}
-            className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#23257A] px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-[#191B5C]"
           >
             {d.card.openRoomView}
             <ArrowRight width={13} height={13} />
@@ -414,15 +451,14 @@ export default function StudentDirectory({
         </div>
       )}
 
-      {/* States */}
       {loading ? (
         <div className="mt-6">
-          <p className="mb-4 text-sm font-medium text-emerald-700">{d.loadingText}</p>
+          <p className="mb-4 text-sm font-medium text-[#23257A]">{d.loadingText}</p>
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             {Array.from({ length: Math.min(filters.limit, 6) }).map((_, i) => (
               <div
                 key={i}
-                className="h-44 animate-pulse rounded-3xl border border-black/5 bg-slate-100/80 p-5"
+                className="h-52 animate-pulse rounded-3xl border border-black/5 bg-slate-100/80 p-5"
               />
             ))}
           </div>
@@ -452,7 +488,7 @@ export default function StudentDirectory({
             <button
               type="button"
               onClick={clearAllFilters}
-              className="mt-4 inline-flex items-center rounded-full bg-emerald-600 px-5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700"
+              className="mt-4 inline-flex items-center rounded-full bg-[#23257A] px-5 py-2 text-xs font-semibold text-white transition hover:bg-[#191B5C]"
             >
               {d.clearFilters}
             </button>
@@ -460,12 +496,11 @@ export default function StudentDirectory({
         </div>
       ) : (
         <>
-          {/* Clean Initial Student Cards: Photo, Name, Department, Roll, Room No + View Details */}
           <div className="mt-6 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             {students.map((student) => (
               <article
                 key={student._id}
-                className="flex flex-col justify-between rounded-3xl border border-black/10 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-emerald-500/60 hover:shadow-md"
+                className="flex flex-col justify-between rounded-3xl border border-black/10 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-[#23257A]/60 hover:shadow-md"
               >
                 <div>
                   <div className="flex items-center gap-3.5">
@@ -477,7 +512,7 @@ export default function StudentDirectory({
                         className="h-14 w-14 shrink-0 rounded-2xl object-cover ring-1 ring-black/10"
                       />
                     ) : (
-                      <span className="num flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-base font-bold text-emerald-800">
+                      <span className="num flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-[#EEF0FB] text-base font-bold text-[#23257A]">
                         {getInitials(student.name) || "?"}
                       </span>
                     )}
@@ -486,8 +521,13 @@ export default function StudentDirectory({
                       <h3 className="truncate text-base font-semibold text-slate-900">
                         {student.name}
                       </h3>
-                      <p className="truncate text-xs font-medium text-emerald-700">
-                        {getDepartmentLabel(student.department, language, true)}
+                      <p className="truncate text-xs font-medium text-[#23257A]">
+                        {getTechnologyLabel(student.department, language, true)}
+                      </p>
+                      <p className="num mt-0.5 text-[11px] text-slate-500">
+                        {student.mobile}
+                        {student.shift ? ` • ${getShiftLabel(student.shift, language)}` : ""}
+                        {student.bloodGroup ? ` • ${student.bloodGroup}` : ""}
                       </p>
                     </div>
                   </div>
@@ -503,31 +543,55 @@ export default function StudentDirectory({
                       <span className="block text-[11px] text-slate-400">{d.card.room}</span>
                       <Link
                         href={`/room/${encodeURIComponent(student.room)}`}
-                        className="num inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline"
+                        className="num inline-flex items-center gap-1 font-semibold text-[#23257A] hover:underline"
                       >
                         {student.room}
                         <span className="font-normal text-slate-500">
-                          ({getLocationLabel(student.locationType, language)})
+                          ({formatFloorLabel(student.floor, language)},{" "}
+                          {getLocationLabel(student.locationType, language)})
                         </span>
                       </Link>
                     </div>
                   </div>
                 </div>
 
-                <div className="mt-4">
+                {/* Admin Actions: View Details, Edit, Delete */}
+                <div className="mt-4 flex items-center gap-2">
                   <Link
-                    href={`/student/${student._id}`}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700"
+                    href={`/student/${student._id}?${new URLSearchParams({
+                      locationType: student.locationType,
+                      floor: student.floor,
+                      room: student.room,
+                    }).toString()}`}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[#23257A] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#191B5C]"
                   >
+                    <Eye width={14} height={14} />
                     {d.card.viewDetails}
-                    <ArrowRight width={14} height={14} />
                   </Link>
+
+                  <button
+                    type="button"
+                    onClick={() => setEditingStudent(student)}
+                    aria-label={`Edit ${student.name}`}
+                    className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-[#23257A] hover:text-[#23257A]"
+                  >
+                    <Pencil width={13} height={13} />
+                    {isBn ? "এডিট" : "Edit"}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setDeletingStudent(student)}
+                    aria-label={`Delete ${student.name}`}
+                    className="inline-flex items-center justify-center rounded-full border border-red-200 bg-red-50 p-2 text-red-600 transition hover:bg-red-100"
+                  >
+                    <TrashBin width={14} height={14} />
+                  </button>
                 </div>
               </article>
             ))}
           </div>
 
-          {/* Pagination */}
           {totalPages > 1 && (
             <nav
               aria-label="Pagination"
@@ -544,7 +608,7 @@ export default function StudentDirectory({
                   type="button"
                   disabled={currentPage <= 1}
                   onClick={() => updateFilter("page", Math.max(1, currentPage - 1))}
-                  className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-emerald-500 hover:text-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-[#23257A] hover:text-[#23257A] disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <ChevronLeft width={14} height={14} />
                   {d.pagination.prev}
@@ -564,8 +628,8 @@ export default function StudentDirectory({
                           aria-current={p === currentPage ? "page" : undefined}
                           className={`num flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold transition ${
                             p === currentPage
-                              ? "bg-emerald-600 text-white"
-                              : "border border-slate-200 text-slate-700 hover:border-emerald-500 hover:text-emerald-700"
+                              ? "bg-[#23257A] text-white"
+                              : "border border-slate-200 text-slate-700 hover:border-[#23257A] hover:text-[#23257A]"
                           }`}
                         >
                           {p}
@@ -578,7 +642,7 @@ export default function StudentDirectory({
                   type="button"
                   disabled={currentPage >= totalPages}
                   onClick={() => updateFilter("page", Math.min(totalPages, currentPage + 1))}
-                  className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-emerald-500 hover:text-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-[#23257A] hover:text-[#23257A] disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {d.pagination.next}
                   <ChevronRight width={14} height={14} />
@@ -588,6 +652,30 @@ export default function StudentDirectory({
           )}
         </>
       )}
+
+      <EditStudentModal
+        student={editingStudent}
+        onClose={() => setEditingStudent(null)}
+        onSaved={(name) => {
+          setActionSuccess(
+            isBn ? `${name}-এর তথ্য আপডেট করা হয়েছে।` : `Updated ${name}'s record.`,
+          );
+          setManualReload((n) => n + 1);
+          onDataMutated?.();
+        }}
+      />
+
+      <DeleteStudentDialog
+        student={deletingStudent}
+        onClose={() => setDeletingStudent(null)}
+        onDeleted={(name) => {
+          setActionSuccess(
+            isBn ? `${name}-এর তথ্য ডিলিট করা হয়েছে।` : `Deleted ${name}'s record.`,
+          );
+          setManualReload((n) => n + 1);
+          onDataMutated?.();
+        }}
+      />
     </section>
   );
 }
@@ -611,7 +699,7 @@ function FilterSelect({
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="h-10 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-sm text-slate-800 outline-none transition focus:border-emerald-500 focus:bg-white"
+        className="h-10 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-sm text-slate-800 outline-none transition focus:border-[#23257A] focus:bg-white"
       >
         <option value="">
           {allLabel} — {label}

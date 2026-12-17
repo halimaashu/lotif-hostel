@@ -2,22 +2,31 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Button, Input, Label, ListBox, Select, TextField } from "@heroui/react";
+import PhotoCaptureField from "@/app/components/PhotoCaptureField";
+import { devError, devLog, devWarn } from "@/app/lib/devLogger";
 import {
-  BD_MOBILE_REGEX,
-  DEPARTMENT_OPTIONS,
-  LOCATION_OPTIONS,
-  MAX_PHOTO_BYTES,
+  BLOOD_GROUP_OPTIONS,
+  FLOOR_OPTIONS,
   ROLL_TYPE_OPTIONS,
   SEMESTER_OPTIONS,
   SESSION_OPTIONS,
+  SHIFT_OPTIONS,
+  TECHNOLOGY_OPTIONS,
   formatFloorLabel,
-  getDepartmentLabel,
-  getFloorOptions,
+  getBlockOptionsForFloor,
   getInitials,
   getLocationLabel,
   getSemesterLabel,
+  getShiftLabel,
+  getTechnologyLabel,
   localizeOptions,
 } from "@/app/lib/hostelConfig";
+import {
+  isDuplicateRollError,
+  validateStudentForm,
+  type StudentFormErrors,
+  type StudentFormValues,
+} from "@/app/lib/studentValidation";
 import {
   createStudent,
   uploadStudentPhoto,
@@ -27,38 +36,28 @@ import {
 
 type Option = { id: string; label: string };
 
-type FormValues = {
-  name: string;
-  session: string;
-  department: string;
-  semester: string;
-  rollType: string;
-  rollNumber: string;
-  locationType: string;
-  floor: string;
-  room: string;
-  mobile: string;
-  fatherName: string;
-  motherName: string;
-  guardianName: string;
-  guardianMobile: string;
-};
-
-type FormErrors = Partial<Record<keyof FormValues | "photo", string>>;
+type FormValues = StudentFormValues;
+type FormErrors = StudentFormErrors;
 
 const INITIAL: FormValues = {
   name: "",
   session: "",
   department: "",
   semester: "",
-  rollType: "class",
+  shift: "",
+  bloodGroup: "",
+  birthOrNid: "",
+  rollType: "board",
   rollNumber: "",
   locationType: "",
   floor: "",
   room: "",
   mobile: "",
+  emergencyMobile: "",
   fatherName: "",
+  fatherMobile: "",
   motherName: "",
+  motherMobile: "",
   guardianName: "",
   guardianMobile: "",
 };
@@ -66,63 +65,17 @@ const INITIAL: FormValues = {
 const REQUIRED_KEYS: (keyof FormValues)[] = [
   "name",
   "mobile",
+  "emergencyMobile",
   "session",
   "department",
   "semester",
+  "shift",
+  "bloodGroup",
   "rollNumber",
   "locationType",
   "floor",
   "room",
-  "fatherName",
-  "motherName",
-  "guardianName",
-  "guardianMobile",
 ];
-
-function validate(v: FormValues, photo: File | null): FormErrors {
-  const e: FormErrors = {};
-
-  if (v.name.trim().length < 2) e.name = "Please enter the student's full name.";
-  if (!v.session) e.session = "Please select a session.";
-  if (!v.department) e.department = "Please select a department.";
-  if (!v.semester) e.semester = "Please select a semester.";
-
-  const rollLabel = v.rollType === "board" ? "Board roll" : "Class roll";
-  if (!v.rollType) e.rollType = "Please choose a roll type.";
-  if (!v.rollNumber.trim()) e.rollNumber = `${rollLabel} is required.`;
-  else if (!/^\d+$/.test(v.rollNumber.trim())) e.rollNumber = `${rollLabel} must contain numbers only.`;
-  else if (v.rollType === "board" && !/^\d{4,10}$/.test(v.rollNumber.trim())) {
-    e.rollNumber = "Board roll must be 4 to 10 digits.";
-  }
-
-  if (!v.locationType) e.locationType = "Please select Block A, Block B or Corridor.";
-  if (v.locationType && !v.floor) e.floor = "Please select a floor.";
-  if (!v.room.trim()) e.room = "Please enter the room number.";
-
-  if (!v.mobile.trim()) e.mobile = "Mobile number is required.";
-  else if (!BD_MOBILE_REGEX.test(v.mobile.trim())) {
-    e.mobile = "Enter a valid 11-digit number, e.g. 01712345678.";
-  }
-
-  if (v.fatherName.trim().length < 2) e.fatherName = "Please enter the father's name.";
-  if (v.motherName.trim().length < 2) e.motherName = "Please enter the mother's name.";
-  if (v.guardianName.trim().length < 2) e.guardianName = "Please enter the guardian's name.";
-
-  if (!v.guardianMobile.trim()) e.guardianMobile = "Guardian mobile number is required.";
-  else if (!BD_MOBILE_REGEX.test(v.guardianMobile.trim())) {
-    e.guardianMobile = "Enter a valid 11-digit number, e.g. 01712345678.";
-  }
-
-  if (photo) {
-    if (!["image/jpeg", "image/png", "image/webp"].includes(photo.type)) {
-      e.photo = "Only JPG, PNG or WEBP images are allowed.";
-    } else if (photo.size > MAX_PHOTO_BYTES) {
-      e.photo = "Photo must be smaller than 2MB.";
-    }
-  }
-
-  return e;
-}
 
 function ErrorText({ message }: { message?: string }) {
   if (!message) return null;
@@ -234,7 +187,7 @@ function FormSection({
   return (
     <section className="rounded-3xl border border-black/10 bg-white p-5 shadow-sm md:p-7">
       <div className="mb-5 flex items-start gap-3">
-        <span className="num flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-xs font-bold text-white">
+        <span className="num flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#23257A] text-xs font-bold text-white">
           {step}
         </span>
         <div>
@@ -260,9 +213,11 @@ function PreviewRow({ label, value }: { label: string; value?: string }) {
 
 const EN_SESSIONS = localizeOptions(SESSION_OPTIONS, "en");
 const EN_SEMESTERS = localizeOptions(SEMESTER_OPTIONS, "en");
-const EN_DEPARTMENTS = localizeOptions(DEPARTMENT_OPTIONS, "en");
+const EN_SHIFTS = localizeOptions(SHIFT_OPTIONS, "en");
+const EN_BLOOD_GROUPS = localizeOptions(BLOOD_GROUP_OPTIONS, "en");
+const EN_TECHNOLOGIES = localizeOptions(TECHNOLOGY_OPTIONS, "en");
 const EN_ROLL_TYPES = localizeOptions(ROLL_TYPE_OPTIONS, "en");
-const EN_LOCATIONS = localizeOptions(LOCATION_OPTIONS, "en");
+const EN_FLOORS = localizeOptions(FLOOR_OPTIONS, "en");
 
 type AddStudentFormProps = {
   onStudentCreated?: (student?: Student) => void;
@@ -291,18 +246,23 @@ export default function AddStudentForm({ onStudentCreated }: AddStudentFormProps
   const filled = REQUIRED_KEYS.filter((k) => String(values[k]).trim() !== "").length;
   const progress = Math.round((filled / REQUIRED_KEYS.length) * 100);
   const initials = getInitials(values.name);
-  const deptLabel = values.department ? getDepartmentLabel(values.department, "en", true) : "";
+  const techLabel = values.department ? getTechnologyLabel(values.department, "en", true) : "";
 
-  const floorOptions = useMemo(
-    () => (values.locationType ? localizeOptions(getFloorOptions(values.locationType), "en") : []),
-    [values.locationType],
+  const blockOptions = useMemo(
+    () => (values.floor ? localizeOptions(getBlockOptionsForFloor(values.floor), "en") : []),
+    [values.floor],
   );
 
   function set<K extends keyof FormValues>(key: K, value: FormValues[K]) {
     setSuccess(false);
     setValues((prev) => {
       const next = { ...prev, [key]: value };
-      if (key === "locationType") next.floor = "";
+      if (key === "floor") {
+        const validBlockIds = new Set(getBlockOptionsForFloor(value).map((opt) => opt.id));
+        if (!validBlockIds.has(prev.locationType)) {
+          next.locationType = "";
+        }
+      }
       return next;
     });
     setErrors((prev) => ({
@@ -315,9 +275,34 @@ export default function AddStudentForm({ onStudentCreated }: AddStudentFormProps
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
-    const found = validate(values, photo);
+    const found = validateStudentForm(values, photo);
     setErrors(found);
-    if (Object.keys(found).length > 0) return;
+    if (Object.keys(found).length > 0) {
+      devWarn("Student form validation failed", { invalidFields: Object.keys(found) });
+      requestAnimationFrame(() => {
+        document
+          .querySelector('#add-student [role="alert"]')
+          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+      return;
+    }
+
+    devLog("Student form submitted", {
+      name: values.name.trim(),
+      session: values.session,
+      technology: values.department,
+      semester: values.semester,
+      shift: values.shift,
+      bloodGroup: values.bloodGroup || null,
+      rollType: values.rollType,
+      rollNumber: values.rollNumber.trim(),
+      locationType: values.locationType,
+      floor: values.floor,
+      room: values.room.trim(),
+      hasEmergencyMobile: Boolean(values.emergencyMobile.trim()),
+      hasBirthOrNid: Boolean(values.birthOrNid.trim()),
+      hasPhoto: Boolean(photo),
+    });
 
     setSubmitError(null);
     setSubmitting(true);
@@ -331,6 +316,7 @@ export default function AddStudentForm({ onStudentCreated }: AddStudentFormProps
         } catch (err) {
           const message = err instanceof Error ? err.message : "Image upload failed.";
           setErrors((prev) => ({ ...prev, photo: message }));
+          devError("Student photo upload failed", err);
           return;
         }
       }
@@ -340,18 +326,28 @@ export default function AddStudentForm({ onStudentCreated }: AddStudentFormProps
         session: values.session,
         department: values.department,
         semester: values.semester,
+        shift: values.shift,
+        bloodGroup: values.bloodGroup,
+        birthOrNid: values.birthOrNid.replace(/[\s-]/g, ""),
         rollType: values.rollType,
         rollNumber: values.rollNumber.trim(),
         locationType: values.locationType,
         floor: values.floor,
         room: values.room.trim(),
         mobile: values.mobile.trim(),
+        emergencyMobile: values.emergencyMobile.trim(),
         fatherName: values.fatherName.trim(),
+        fatherMobile: values.fatherMobile.trim(),
         motherName: values.motherName.trim(),
+        motherMobile: values.motherMobile.trim(),
         guardianName: values.guardianName.trim(),
         guardianMobile: values.guardianMobile.trim(),
         photoUrl,
       };
+
+      if (process.env.NODE_ENV === "development") {
+        console.log("[AddStudentForm] Student submit payload:", payload);
+      }
 
       setSubmitLabel("Saving student...");
       const res = await createStudent(payload);
@@ -362,7 +358,15 @@ export default function AddStudentForm({ onStudentCreated }: AddStudentFormProps
       setSuccess(true);
       onStudentCreated?.(res.data);
     } catch (err) {
+      devError("Student registration failed", err);
       const message = err instanceof Error ? err.message : "Could not save the student.";
+      const isDuplicateRoll = isDuplicateRollError(err, message);
+      if (isDuplicateRoll) {
+        setErrors((prev) => ({
+          ...prev,
+          rollNumber: "This roll number is already registered. Please enter a unique roll number.",
+        }));
+      }
       setSubmitError(message);
     } finally {
       setSubmitting(false);
@@ -387,11 +391,11 @@ export default function AddStudentForm({ onStudentCreated }: AddStudentFormProps
     >
       <div className="mx-auto w-full max-w-[1280px]">
         <div className="mb-8 max-w-2xl">
-          <span className="text-xs font-semibold tracking-[0.2em] text-emerald-700">
+          <span className="text-xs font-semibold tracking-[0.2em] text-[#23257A]">
             ADMIN / NEW STUDENT
           </span>
           <h2 className="mt-2 text-3xl font-semibold leading-tight text-slate-900 sm:text-4xl">
-            Add a new <span className="text-emerald-600">student</span>
+            Add a new <span className="text-[#23257A]">Student</span>
           </h2>
           <p className="mt-2 text-sm text-slate-600">
             Always stored in English for consistent database records. Fields marked{" "}
@@ -404,14 +408,14 @@ export default function AddStudentForm({ onStudentCreated }: AddStudentFormProps
             {success && (
               <div
                 role="status"
-                className="flex items-start gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-900"
+                className="flex items-start gap-3 rounded-2xl border border-[#23257A]/25 bg-[#EEF0FB] p-4 text-sm text-[#111342]"
               >
-                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-xs text-white">
+                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#23257A] text-xs text-white">
                   ✓
                 </span>
                 <div>
                   <p className="font-semibold">Student added successfully</p>
-                  <p className="text-emerald-800">
+                  <p className="text-[#23257A]">
                     The form is cleared and the student list below has been refreshed.
                   </p>
                 </div>
@@ -434,148 +438,143 @@ export default function AddStudentForm({ onStudentCreated }: AddStudentFormProps
             )}
 
             <FormSection
-              step="1"
-              title="Student information"
-              hint="Basic details and academic info"
-            >
-              <TextInput
-                label="Full Name"
-                required
-                value={values.name}
-                onChange={(v) => set("name", v)}
-                error={errors.name}
-                placeholder="e.g. MD. Ashikur Rahman"
-              />
-              <TextInput
-                label="Mobile Number"
-                required
-                value={values.mobile}
-                onChange={(v) => set("mobile", v)}
-                error={errors.mobile}
-                placeholder="01712345678"
-                type="tel"
-              />
-              <SelectInput
-                label="Session"
-                required
-                value={values.session}
-                onChange={(v) => set("session", v)}
-                options={EN_SESSIONS}
-                error={errors.session}
-              />
-              <SelectInput
-                label="Semester"
-                required
-                value={values.semester}
-                onChange={(v) => set("semester", v)}
-                options={EN_SEMESTERS}
-                error={errors.semester}
-              />
-              <div className="md:col-span-2">
-                <SelectInput
-                  label="Department"
-                  required
-                  value={values.department}
-                  onChange={(v) => set("department", v)}
-                  options={EN_DEPARTMENTS}
-                  error={errors.department}
-                />
-              </div>
-              <SelectInput
-                label="Roll Type"
-                required
-                value={values.rollType}
-                onChange={(v) => set("rollType", v)}
-                options={EN_ROLL_TYPES}
-                error={errors.rollType}
-              />
-              <TextInput
-                label={values.rollType === "board" ? "Board Roll" : "Class Roll"}
-                required
-                value={values.rollNumber}
-                onChange={(v) => set("rollNumber", v)}
-                error={errors.rollNumber}
-                placeholder={values.rollType === "board" ? "e.g. 241173" : "e.g. 25"}
-              />
-            </FormSection>
+  step="1"
+  title="Student information"
+  hint="Basic details, shift, technology, and optional ID"
+>
+  <div className="md:col-span-2">
+    <TextInput
+      label="Full Name"
+      required
+      value={values.name}
+      onChange={(v) => set("name", v)}
+      error={errors.name}
+      placeholder="e.g. MD. Ashikur Rahman"
+    />
+  </div>
+  <TextInput
+    label="Mobile Number"
+    required
+    value={values.mobile}
+    onChange={(v) => set("mobile", v)}
+    error={errors.mobile}
+    placeholder="01712345678"
+    type="tel"
+  />
+  <TextInput
+    label="Emergency Mobile Number"
+    required
+    value={values.emergencyMobile}
+    onChange={(v) => set("emergencyMobile", v)}
+    error={errors.emergencyMobile}
+    placeholder="01712345678"
+    type="tel"
+  />
+  <SelectInput
+    label="Session"
+    required
+    value={values.session}
+    onChange={(v) => set("session", v)}
+    options={EN_SESSIONS}
+    error={errors.session}
+  />
+  <SelectInput
+    label="Semester"
+    required
+    value={values.semester}
+    onChange={(v) => set("semester", v)}
+    options={EN_SEMESTERS}
+    error={errors.semester}
+  />
+  <SelectInput
+    label="Shift"
+    required
+    value={values.shift}
+    onChange={(v) => set("shift", v)}
+    options={EN_SHIFTS}
+    error={errors.shift}
+  />
+  <SelectInput
+    label="Blood Group"
+    required
+    value={values.bloodGroup}
+    onChange={(v) => set("bloodGroup", v)}
+    options={EN_BLOOD_GROUPS}
+    error={errors.bloodGroup}
+    placeholder="Select blood group"
+  />
+  <div className="md:col-span-2">
+    <SelectInput
+      label="Technology"
+      required
+      value={values.department}
+      onChange={(v) => set("department", v)}
+      options={EN_TECHNOLOGIES}
+      error={errors.department}
+    />
+  </div>
+  <SelectInput
+    label="Roll Type"
+    required
+    value={values.rollType}
+    onChange={(v) => set("rollType", v)}
+    options={EN_ROLL_TYPES}
+    error={errors.rollType}
+  />
+  <TextInput
+    label={values.rollType === "board" ? "Board Roll" : "Class Roll"}
+    required
+    value={values.rollNumber}
+    onChange={(v) => set("rollNumber", v)}
+    error={errors.rollNumber}
+    placeholder={values.rollType === "board" ? "e.g. 241173" : "e.g. 25"}
+  />
+  <div className="md:col-span-2">
+    <TextInput
+      label="Birth Registration / NID Number"
+      value={values.birthOrNid}
+      onChange={(v) => set("birthOrNid", v)}
+      error={errors.birthOrNid}
+      placeholder="Optional (10–17 digits)"
+    />
+  </div>
+</FormSection>
 
-            <FormSection step="2" title="Photo" hint="Optional. JPG, PNG or WEBP, up to 2MB">
-              <div className="md:col-span-2">
-                <label
-                  htmlFor="student-photo"
-                  className="flex cursor-pointer items-center gap-4 rounded-2xl border-2 border-dashed border-black/15 p-4 transition hover:border-emerald-500 hover:bg-emerald-50/50"
-                >
-                  {photoPreview ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={photoPreview}
-                      alt="Selected student photo preview"
-                      className="h-20 w-20 rounded-2xl object-cover"
-                    />
-                  ) : (
-                    <span className="flex h-20 w-20 items-center justify-center rounded-2xl bg-slate-100 text-2xl text-slate-400">
-                      ＋
-                    </span>
-                  )}
-                  <span className="flex-1 text-sm">
-                    <span className="block font-medium text-slate-800">
-                      {photo ? photo.name : "Click to choose a photo"}
-                    </span>
-                    <span className="text-slate-500">
-                      {photo ? `${Math.round(photo.size / 1024)} KB` : "A clear, front-facing photo works best"}
-                    </span>
-                  </span>
-                  {photo && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        setPhoto(null);
-                        setErrors((p) => ({ ...p, photo: undefined }));
-                      }}
-                      className="rounded-full border border-black/10 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                    >
-                      Remove
-                    </button>
-                  )}
-                </label>
-                <input
-                  id="student-photo"
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  className="sr-only"
-                  onChange={(e) => {
-                    setPhoto(e.target.files?.[0] ?? null);
-                    setErrors((p) => ({ ...p, photo: undefined }));
-                  }}
-                />
-                <ErrorText message={errors.photo} />
-              </div>
+            <FormSection step="2" title="Photo" hint="Optional. Choose a file or capture directly with your camera (up to 2MB)">
+              <PhotoCaptureField
+                photo={photo}
+                photoPreview={photoPreview}
+                error={errors.photo}
+                onChange={(file) => {
+                  setPhoto(file);
+                  setErrors((p) => ({ ...p, photo: undefined }));
+                }}
+              />
             </FormSection>
 
             <FormSection
               step="3"
               title="Room allocation"
-              hint="Pick the section and floor, then type the room number"
+              hint="Select the floor first, then choose an available block and type the room number"
             >
-              <SelectInput
-                label="Section"
-                required
-                value={values.locationType}
-                onChange={(v) => set("locationType", v)}
-                options={EN_LOCATIONS}
-                error={errors.locationType}
-                placeholder="Block A / Block B / Corridor"
-              />
               <SelectInput
                 label="Floor"
                 required
                 value={values.floor}
                 onChange={(v) => set("floor", v)}
-                options={floorOptions}
+                options={EN_FLOORS}
                 error={errors.floor}
-                disabled={!values.locationType}
-                placeholder={values.locationType ? "Select floor" : "Select a section first"}
+                placeholder="Select floor"
+              />
+              <SelectInput
+                label="Block"
+                required
+                value={values.locationType}
+                onChange={(v) => set("locationType", v)}
+                options={blockOptions}
+                error={errors.locationType}
+                disabled={!values.floor}
+                placeholder={values.floor ? "Select block" : "Select a floor first"}
               />
               <div className="md:col-span-2">
                 <TextInput
@@ -591,37 +590,52 @@ export default function AddStudentForm({ onStudentCreated }: AddStudentFormProps
 
             <FormSection
               step="4"
-              title="Family & guardian"
-              hint="Used for emergencies and contact"
+              title="Family & guardian (Admin private)"
+              hint="All parent and guardian fields are optional"
             >
               <TextInput
                 label="Father's Name"
-                required
                 value={values.fatherName}
                 onChange={(v) => set("fatherName", v)}
                 error={errors.fatherName}
+                placeholder="Optional"
+              />
+              <TextInput
+                label="Father's Mobile"
+                value={values.fatherMobile}
+                onChange={(v) => set("fatherMobile", v)}
+                error={errors.fatherMobile}
+                placeholder="Optional (01712345678)"
+                type="tel"
               />
               <TextInput
                 label="Mother's Name"
-                required
                 value={values.motherName}
                 onChange={(v) => set("motherName", v)}
                 error={errors.motherName}
+                placeholder="Optional"
+              />
+              <TextInput
+                label="Mother's Mobile"
+                value={values.motherMobile}
+                onChange={(v) => set("motherMobile", v)}
+                error={errors.motherMobile}
+                placeholder="Optional (01712345678)"
+                type="tel"
               />
               <TextInput
                 label="Guardian's Name"
-                required
                 value={values.guardianName}
                 onChange={(v) => set("guardianName", v)}
                 error={errors.guardianName}
+                placeholder="Optional"
               />
               <TextInput
                 label="Guardian's Mobile"
-                required
                 value={values.guardianMobile}
                 onChange={(v) => set("guardianMobile", v)}
                 error={errors.guardianMobile}
-                placeholder="01712345678"
+                placeholder="Optional (01712345678)"
                 type="tel"
               />
             </FormSection>
@@ -639,8 +653,8 @@ export default function AddStudentForm({ onStudentCreated }: AddStudentFormProps
           {/* Live preview */}
           <aside className="lg:sticky lg:top-24">
             <div className="overflow-hidden rounded-3xl border border-black/10 bg-white shadow-sm">
-              <div className="bg-gradient-to-br from-emerald-600 to-emerald-800 p-5 text-white">
-                <p className="text-[11px] font-semibold uppercase tracking-widest text-emerald-100">
+              <div className="bg-gradient-to-br from-[#111342] via-[#1b1e63] to-[#23257A] p-5 text-white">
+                <p className="text-[11px] font-semibold uppercase tracking-widest text-sky-200">
                   Live preview
                 </p>
                 <div className="mt-3 flex items-center gap-3">
@@ -660,8 +674,8 @@ export default function AddStudentForm({ onStudentCreated }: AddStudentFormProps
                     <p className="truncate text-lg font-semibold">
                       {values.name.trim() || "Student name"}
                     </p>
-                    <p className="truncate text-sm text-emerald-100">
-                      {deptLabel || "Department"}
+                    <p className="truncate text-sm text-sky-200">
+                      {techLabel || "Technology"}
                     </p>
                   </div>
                 </div>
@@ -674,18 +688,21 @@ export default function AddStudentForm({ onStudentCreated }: AddStudentFormProps
                   value={values.semester ? getSemesterLabel(values.semester, "en") : ""}
                 />
                 <PreviewRow
+                  label="Shift"
+                  value={values.shift ? getShiftLabel(values.shift, "en") : ""}
+                />
+                <PreviewRow label="Blood Group" value={values.bloodGroup} />
+                <PreviewRow
                   label={values.rollType === "board" ? "Board Roll" : "Class Roll"}
                   value={values.rollNumber.trim()}
                 />
                 <PreviewRow
-                  label="Location"
-                  value={
-                    values.locationType
-                      ? `${getLocationLabel(values.locationType, "en")}${
-                          values.floor ? `, ${formatFloorLabel(values.floor, "en")}` : ""
-                        }`
-                      : ""
-                  }
+                  label="Floor"
+                  value={values.floor ? formatFloorLabel(values.floor, "en") : ""}
+                />
+                <PreviewRow
+                  label="Block"
+                  value={values.locationType ? getLocationLabel(values.locationType, "en") : ""}
                 />
                 <PreviewRow label="Room" value={values.room.trim()} />
 
@@ -696,7 +713,7 @@ export default function AddStudentForm({ onStudentCreated }: AddStudentFormProps
                   </div>
                   <div className="h-2 overflow-hidden rounded-full bg-slate-100">
                     <div
-                      className="h-full rounded-full bg-emerald-600 transition-all"
+                      className="h-full rounded-full bg-[#23257A] transition-all"
                       style={{ width: `${progress}%` }}
                     />
                   </div>

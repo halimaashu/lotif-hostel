@@ -17,3 +17,4 @@ npm-debug.log*
 # OS & Editor
 .DS_Store
 .vscode/
+.vercel

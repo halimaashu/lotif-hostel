@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, ArrowRight, ArrowRotateRight, Persons } from "@gravity-ui/icons";
@@ -10,12 +10,12 @@ import { copy } from "@/app/content/copy";
 import { useLanguage } from "@/app/context/LanguageContext";
 import {
   formatFloorLabel,
-  getDepartmentLabel,
   getInitials,
   getLocationLabel,
   getRollTypeLabel,
+  getTechnologyLabel,
 } from "@/app/lib/hostelConfig";
-import { getStudents, type Student } from "@/app/services/studentsApi";
+import { getPublicRoomStudents, type PublicStudent } from "@/app/services/studentsApi";
 
 export default function RoomScanPage() {
   const params = useParams<{ room: string }>();
@@ -25,37 +25,43 @@ export default function RoomScanPage() {
   const t = copy[language];
   const r = t.roomPage;
 
-  const [students, setStudents] = useState<Student[]>([]);
+  const [students, setStudents] = useState<PublicStudent[]>([]);
   const [totalResidents, setTotalResidents] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
 
-  const loadRoom = useCallback(
-    async (signal?: AbortSignal) => {
-      if (!roomNumber) return;
+  useEffect(() => {
+    if (!roomNumber) return;
+    const controller = new AbortController();
+    let active = true;
+
+    async function loadRoom() {
       setLoading(true);
       setError(null);
       try {
-        const res = await getStudents({ room: roomNumber, limit: 100, page: 1 }, signal);
+        const res = await getPublicRoomStudents(roomNumber, controller.signal);
+        if (!active || controller.signal.aborted) return;
         setStudents(res.data);
         setTotalResidents(res.totalStudents);
       } catch (err) {
+        if (!active || controller.signal.aborted) return;
         if (err instanceof DOMException && err.name === "AbortError") return;
         setError(err instanceof Error ? err.message : r.errorTitle);
         setStudents([]);
       } finally {
-        setLoading(false);
+        if (active && !controller.signal.aborted) {
+          setLoading(false);
+        }
       }
-    },
-    [roomNumber, r.errorTitle],
-  );
+    }
 
-  useEffect(() => {
-    const controller = new AbortController();
-    loadRoom(controller.signal);
-    return () => controller.abort();
-  }, [loadRoom, reloadTick]);
+    loadRoom();
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [roomNumber, reloadTick, r.errorTitle]);
 
   return (
     <div className="min-h-screen bg-slate-50/70 text-slate-900">
@@ -64,45 +70,47 @@ export default function RoomScanPage() {
       <main className="mx-auto w-full max-w-[1040px] px-4 py-10 md:px-8">
         <div className="mb-6 flex items-center justify-between gap-3">
           <Link
-            href="/students"
-            className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:border-emerald-500 hover:text-emerald-700"
+            href="/"
+            className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:border-[#23257A] hover:text-[#23257A]"
           >
             <ArrowLeft width={14} height={14} />
-            {r.backToAll}
+            {t.navbar.links[0].label}
           </Link>
         </div>
 
-        {/* Room Banner */}
-        <section className="rounded-3xl bg-gradient-to-br from-emerald-950 via-emerald-900 to-emerald-800 p-6 text-white shadow-lg sm:p-8">
+        <section className="rounded-3xl bg-[#111342] p-6 text-white shadow-lg sm:p-8">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <span className="text-xs font-semibold uppercase tracking-[0.2em] text-emerald-300">
+              <span className="text-xs font-semibold uppercase tracking-[0.2em] text-sky-300">
                 {r.badge}
               </span>
               <h1 className="mt-2 text-3xl font-bold sm:text-4xl">
-                {r.titlePrefix} <span className="num text-emerald-300">{roomNumber}</span>
+                {r.titlePrefix} <span className="num text-[#ff6b8b]">{roomNumber}</span>
               </h1>
-              <p className="mt-2 max-w-xl text-sm text-emerald-100/85">{r.subtitle}</p>
+              <p className="mt-2 max-w-xl text-sm text-slate-200/85">{r.subtitle}</p>
             </div>
 
             <div className="flex items-center gap-3 self-start rounded-2xl border border-white/15 bg-white/10 px-5 py-3.5 backdrop-blur sm:self-center">
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-400/20 text-emerald-200">
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/15 text-sky-200">
                 <Persons width={20} height={20} />
               </span>
               <div>
-                <p className="text-[11px] font-medium text-emerald-200">{r.countLabel}</p>
+                <p className="text-[11px] font-medium text-slate-200">{r.countLabel}</p>
                 <p className="num text-xl font-bold text-white">
-                  {loading ? "…" : `${totalResidents} ${r.residentsUnit}`}
+                  {loading
+                    ? "…"
+                    : `${totalResidents} ${
+                        totalResidents === 1 ? r.residentsUnitSingular : r.residentsUnitPlural
+                      }`}
                 </p>
               </div>
             </div>
           </div>
         </section>
 
-        {/* Residents List */}
         {loading ? (
           <div className="mt-6 space-y-3">
-            <p className="text-sm font-medium text-emerald-700">{r.loading}</p>
+            <p className="text-sm font-medium text-[#23257A]">{r.loading}</p>
             <div className="grid gap-4 sm:grid-cols-2">
               {[1, 2].map((n) => (
                 <div
@@ -130,10 +138,10 @@ export default function RoomScanPage() {
             <h2 className="text-lg font-semibold text-slate-900">{r.emptyTitle}</h2>
             <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">{r.emptyBody}</p>
             <Link
-              href="/students"
-              className="mt-5 inline-flex items-center gap-2 rounded-full bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700"
+              href="/"
+              className="mt-5 inline-flex items-center gap-2 rounded-full bg-[#23257A] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#191B5C]"
             >
-              {r.backToAll}
+              {t.navbar.links[0].label}
             </Link>
           </div>
         ) : (
@@ -141,7 +149,7 @@ export default function RoomScanPage() {
             {students.map((student) => (
               <article
                 key={student._id}
-                className="flex flex-col justify-between rounded-3xl border border-black/10 bg-white p-5 shadow-sm transition hover:border-emerald-500/60 hover:shadow-md"
+                className="flex flex-col justify-between rounded-3xl border border-black/10 bg-white p-5 shadow-sm transition hover:border-[#23257A]/60 hover:shadow-md"
               >
                 <div>
                   <div className="flex items-center gap-4">
@@ -153,7 +161,7 @@ export default function RoomScanPage() {
                         className="h-16 w-16 shrink-0 rounded-2xl object-cover ring-1 ring-black/10"
                       />
                     ) : (
-                      <span className="num flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-lg font-bold text-emerald-800">
+                      <span className="num flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-[#EEF0FB] text-lg font-bold text-[#23257A]">
                         {getInitials(student.name) || "?"}
                       </span>
                     )}
@@ -162,8 +170,8 @@ export default function RoomScanPage() {
                       <h2 className="truncate text-lg font-semibold text-slate-900">
                         {student.name}
                       </h2>
-                      <p className="truncate text-xs font-medium text-emerald-700">
-                        {getDepartmentLabel(student.department, language)}
+                      <p className="truncate text-xs font-medium text-[#23257A]">
+                        {getTechnologyLabel(student.department, language)}
                       </p>
                     </div>
                   </div>
@@ -180,8 +188,8 @@ export default function RoomScanPage() {
                         {t.directory.card.room}
                       </span>
                       <span className="num font-semibold text-slate-900">
-                        {student.room} ({getLocationLabel(student.locationType, language)},{" "}
-                        {formatFloorLabel(student.floor, language)})
+                        {student.room} ({formatFloorLabel(student.floor, language)},{" "}
+                        {getLocationLabel(student.locationType, language)})
                       </span>
                     </div>
                   </div>
@@ -189,8 +197,12 @@ export default function RoomScanPage() {
 
                 <div className="mt-4">
                   <Link
-                    href={`/student/${student._id}`}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700"
+                    href={`/student/${student._id}?${new URLSearchParams({
+                      locationType: student.locationType,
+                      floor: student.floor,
+                      room: student.room,
+                    }).toString()}`}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#23257A] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-[#191B5C]"
                   >
                     {t.directory.card.viewDetails}
                     <ArrowRight width={14} height={14} />

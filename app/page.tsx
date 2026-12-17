@@ -2,6 +2,7 @@ import About from "./components/About";
 import Facilities from "./components/Facilities";
 import Footer from "./components/Footer";
 import Hero from "./components/Hero";
+
 import Navbar from "./components/Navbar";
 import Notices from "./components/Notices";
 
@@ -13,8 +14,8 @@ export default function HomePage() {
         <Hero />
         <About />
         <Facilities />
-        <Notices />
-      </main>
+        <Notices />        
+        </main>
       <Footer />
     </div>
   );

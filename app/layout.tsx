@@ -6,6 +6,10 @@ export const metadata: Metadata = {
   title: "লতিফ ছাত্রাবাস (পূর্ব শাখা) | Latif Hostel (East Branch)",
   description:
     "ঢাকা পলিটেকনিক শিক্ষার্থীদের জন্য নিরাপদ ও আপন আবাস — বাংলা ও ইংরেজি সাপোর্টসহ ডিজিটাল শিক্ষার্থী ও রুম ব্যবস্থাপনা।",
+  icons: {
+    icon: "/logo.jpeg",
+    apple: "/logo.jpeg",
+  },
 };
 
 export default function RootLayout({
